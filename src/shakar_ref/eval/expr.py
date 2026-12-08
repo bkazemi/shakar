@@ -8,6 +8,7 @@ from ..token_types import TT
 
 from ..types import DURATION_NANOS, SIZE_BYTES, merge_units
 from ..runtime import (
+    DotValue,
     Frame,
     ShkArray,
     ShkSet,
@@ -35,7 +36,7 @@ from ..tree import Node, Tree, node_meta, tree_children, tree_label
 from ..utils import shk_equals, is_nil_like, envvar_value_by_name
 from .bind import FanContext, RebindContext, apply_numeric_delta
 from .chains import apply_op as chain_apply_op, evaluate_index_operand
-from .common import require_number, stringify, token_kind
+from .common import ensure_error_span, require_number, stringify, token_kind
 from .helpers import (
     eval_anchor_scoped,
     is_truthy,
@@ -312,6 +313,46 @@ def eval_infix(
     return acc
 
 
+def _eval_operand(node: Node, frame: Frame, eval_fn: EvalFn) -> ShkValue:
+    """Evaluate a comparison operand, retargeting the anchor as infix operands do."""
+    val = eval_fn(node, frame)
+    _update_anchor(node, val, frame)
+
+    return val
+
+
+def compare_leg(
+    op_node: Node, subject: ShkValue, rhs_node: Node, frame: Frame, eval_fn: EvalFn
+) -> ShkValue:
+    """Compare an already-evaluated subject against rhs."""
+    op = as_op(op_node)
+    rhs = _eval_operand(rhs_node, frame, eval_fn)
+    try:
+        result = _compare_values(op, subject, rhs)
+    except ShakarRuntimeError as exc:
+        # Called outside eval_node, so point the error at this operator
+        ensure_error_span(exc, op_node, frame)
+        raise
+    # ~~ yields captures outside CCC; legs test it for truthiness
+    if op == "~~":
+        result = _booleanize_compare_result(result)
+
+    return result
+
+
+def eval_compare_head(
+    children: List[Node], frame: Frame, eval_fn: EvalFn
+) -> tuple[ShkValue, DotValue, ShkValue]:
+    """Evaluate `lhs op rhs`, returning (lhs value, anchor after lhs, result)."""
+    lhs_node, op_node, rhs_node = children
+    subject = _eval_operand(lhs_node, frame, eval_fn)
+    # Guard arms see the anchor the lhs established, not the rhs's
+    anchor = frame.dot
+    result = compare_leg(op_node, subject, rhs_node, frame, eval_fn)
+
+    return subject, anchor, result
+
+
 def eval_compare(children: List[Tree], frame: Frame, eval_fn: EvalFn) -> ShkValue:
     if not children:
         return ShkNil()
@@ -319,23 +360,18 @@ def eval_compare(children: List[Tree], frame: Frame, eval_fn: EvalFn) -> ShkValu
     if len(children) == 1:
         return eval_fn(children[0], frame)
 
-    def _eval_and_update(node: Node) -> ShkValue:
-        val = eval_fn(node, frame)
-        _update_anchor(node, val, frame)
-        return val
-
     if (
         len(children) == 3
         and tree_label(children[1]) == "cmpop"
         and as_op(children[1]) == "~~"
     ):
         lhs_node, _, rhs_node = children
-        lhs = _eval_and_update(lhs_node)
-        rhs = _eval_and_update(rhs_node)
+        lhs = _eval_operand(lhs_node, frame, eval_fn)
+        rhs = _eval_operand(rhs_node, frame, eval_fn)
         return _regex_match_compare(lhs, rhs)
 
     first_node = children[0]
-    subject = _eval_and_update(first_node)
+    subject = _eval_operand(first_node, frame, eval_fn)
     idx = 1
     joiner = "and"
     last_comp: Optional[str] = None
@@ -361,13 +397,13 @@ def eval_compare(children: List[Tree], frame: Frame, eval_fn: EvalFn) -> ShkValu
             idx += 1
             if idx >= len(children):
                 raise ShakarRuntimeError("Missing right-hand side for comparison")
-            rhs = _eval_and_update(children[idx])
+            rhs = _eval_operand(children[idx], frame, eval_fn)
             idx += 1
         else:
             if last_comp is None:
                 raise ShakarRuntimeError("Comparator required in comparison chain")
             comp = last_comp
-            rhs = _eval_and_update(node)
+            rhs = _eval_operand(node, frame, eval_fn)
             idx += 1
 
         leg_val = _compare_values(comp, subject, rhs)

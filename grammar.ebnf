@@ -506,11 +506,18 @@ guard_statement = ( guard_chain | oneline_guard ) , [ terminator ] ;
 
 guard_chain = guard_head , { [ NEWLINE ] , guard_or } , [ [ NEWLINE ] , guard_else ] ;
 guard_head = expression , ":" , indent_block ;
-guard_or = "|" , expression , ":" , indent_block ;
+guard_or = "|" , guard_or_cond , ":" , indent_block ;
 guard_else = "|:" , indent_block ;
 
-oneline_guard = guard_branch_inline , { "|" , guard_branch_inline } , [ "|:" , inline_body ] ;
+oneline_guard = guard_branch_inline , { "|" , guard_or_inline } , [ "|:" , inline_body ] ;
 guard_branch_inline = expression , ":" , inline_body ;
+guard_or_inline = guard_or_cond , ":" , inline_body ;
+
+(* Comparison arm: `| cmp_op rhs` compares the head's saved left operand. *)
+(* Valid only when the owning guard's head is a single comparison (no CCC). *)
+(* Inside a call block, `| > x` after an ineligible head stays an emit condition. *)
+guard_or_cond = guard_cmp_arm | expression ;
+guard_cmp_arm = cmp_op , add_expression ;
 
 
 (* Postfix conditionals *)

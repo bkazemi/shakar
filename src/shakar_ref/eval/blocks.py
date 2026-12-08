@@ -31,9 +31,11 @@ from ..tree import (
     tree_children,
     tree_label,
     is_inline_body,
+    unwrap_node,
 )
 from .common import expect_ident_token as _expect_ident_token, token_kind as _token_kind
 from .helpers import is_truthy as _is_truthy
+from .expr import compare_leg, eval_compare_head
 from .chains import call_value, eval_args_node_with_named
 
 EvalFn = Callable[[Node, Frame], ShkValue]
@@ -271,22 +273,38 @@ def eval_guard(children: List[Node], frame: Frame, eval_fn: EvalFn) -> ShkValue:
 
     for child in children:
         data = tree_label(child)
-        if data == "guardbranch":
+        if data in {"guardbranch", "guardcmparm"}:
             branches.append(child)
         elif data == "body":
             else_body = child
 
     outer_dot = frame.dot
+    # Comparison arms (`| op rhs`) reuse the head's left operand, evaluated once
+    has_cmp_arms = any(tree_label(b) == "guardcmparm" for b in branches)
+    saved_lhs: ShkValue = ShkNil()
+    saved_anchor: DotValue = outer_dot
 
-    for branch in branches:
+    for index, branch in enumerate(branches):
         branch_children = tree_children(branch)
-        if len(branch_children) != 2:
-            raise ShakarRuntimeError("Malformed guard branch")
 
-        cond_node, body_node = branch_children
+        if tree_label(branch) == "guardcmparm":
+            op_node, rhs_node, body_node = branch_children
+            # rhs sees the `.` the head's rhs saw: the anchor after the head's lhs
+            with temporary_subject(frame, saved_anchor):
+                cond_val = compare_leg(op_node, saved_lhs, rhs_node, frame, eval_fn)
+        else:
+            if len(branch_children) != 2:
+                raise ShakarRuntimeError("Malformed guard branch")
+            cond_node, body_node = branch_children
 
-        with temporary_subject(frame, outer_dot):
-            cond_val = eval_fn(cond_node, frame)
+            with temporary_subject(frame, outer_dot):
+                if has_cmp_arms and index == 0:
+                    head = unwrap_node(cond_node, {"expr", "group"})
+                    saved_lhs, saved_anchor, cond_val = eval_compare_head(
+                        tree_children(head), frame, eval_fn
+                    )
+                else:
+                    cond_val = eval_fn(cond_node, frame)
 
         if _is_truthy(cond_val):
             with temporary_subject(frame, outer_dot):

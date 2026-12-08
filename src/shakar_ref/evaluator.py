@@ -49,7 +49,7 @@ from .eval.common import (
     token_regex,
     token_string,
     validate_modifier,
-    _resolve_error_span,
+    ensure_error_span,
 )
 from .eval.selector import eval_selectorliteral
 from .eval.control import (
@@ -161,7 +161,6 @@ from .eval.bind import (
     eval_assign_pun,
 )
 from .eval.let import eval_let_stmt
-from .types import SourceSpanInfo
 
 EvalFn = Callable[[Node, Frame], ShkValue]
 
@@ -231,16 +230,7 @@ def enrich_error_context(exc: ShakarRuntimeError, node: Node, frame: Frame) -> N
     if context.py_trace is None and debug_py_trace_enabled() and exc.__traceback__:
         context.py_trace = exc.__traceback__
 
-    if context.span is None:
-        line, col, end_line, end_col = _resolve_error_span(node, frame)
-        if line is not None and col is not None:
-            context.span = SourceSpanInfo(
-                line=line,
-                column=col,
-                end_line=end_line,
-                end_column=end_col,
-            )
-
+    ensure_error_span(exc, node, frame)
     context.enriched = True
 
 

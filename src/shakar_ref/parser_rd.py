@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from typing import Optional, List, Any, Iterator, NamedTuple
 from types import SimpleNamespace
 from enum import Enum
-from .tree import Tree, Node, is_tree, is_token, tree_label, tree_children
+from .tree import Tree, Node, is_tree, is_token, tree_label, tree_children, unwrap_node
 
 from .token_types import TT, Tok
 from .lexer_rd import LexError
@@ -3035,16 +3035,52 @@ class Parser:
                         break
 
                     # Another conditional branch
-                    entered_cond = self._mark_expr_continuations()
-                    cond = self.parse_expr()
-                    self.expect(TT.COLON)
-                    body = self._parse_body_for_header_expr(entered_cond)
-                    branches.append(Tree("guardbranch", [cond, body]))
+                    branches.append(self._parse_guard_or_branch(branches[0]))
             else:
                 # No continuation, exit without consuming tokens
                 break
 
         return Tree("onelineguard", branches)
+
+    def _parse_guard_or_branch(self, head: Tree) -> Tree:
+        """Parse one `| ...: body` arm (after the pipe): ordinary or comparison arm."""
+        # Parentheses around the whole head don't change eligibility: `(x < lo):`
+        head_cond = unwrap_node(head.children[0], {"expr", "group_expr"})
+        eligible = (
+            tree_label(head_cond) == "compare"
+            and len(tree_children(head_cond)) == 3
+            and tree_label(tree_children(head_cond)[1]) == "cmpop"
+        )
+
+        # A comparator can't start an expression, except `>` (emit) in a call
+        # block: keep that as an emit condition when the head can't seed arms.
+        is_cmp_arm = self.is_compare_op()
+        if is_cmp_arm and not eligible:
+            if self.call_depth > 0 and self.check(TT.GT):
+                is_cmp_arm = False
+            else:
+                raise ParseError(
+                    "Comparison arm needs a guard head with a single comparison",
+                    self.current,
+                )
+
+        entered_cond = self._mark_expr_continuations()
+        if is_cmp_arm:
+            # `| op rhs`: rhs at comparison-operand level, like a CCC leg
+            op_tree = Tree("cmpop", self.parse_compare_op())
+            # Trailing operator: rhs may be on the next indented line
+            self._try_operand_continuation()
+            rhs = self.parse_add_expr()
+            self.expect(TT.COLON)
+            body = self._parse_body_for_header_expr(entered_cond)
+
+            return Tree("guardcmparm", [op_tree, rhs, body])
+
+        cond = self.parse_expr()
+        self.expect(TT.COLON)
+        body = self._parse_body_for_header_expr(entered_cond)
+
+        return Tree("guardbranch", [cond, body])
 
     def parse_body(self, *, expr_context: bool = False) -> Tree:
         """Parse body after colon — implements "colon chooses" rule.

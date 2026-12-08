@@ -843,7 +843,7 @@ u := makeUser() and .isValid()
 
 ### Guards & postfix conditionals
 
-- **Punctuation guards** (desugar 1:1 to if/elif/else). Syntax: head `Expr: Body`, or-branches `| Expr: Body`, else `|: Body`. One-line form chains with `|`/`|:`; multi-line uses indentation. `||`/`||:` accepted in one-line guards and normalized to `|`/`|:` (only after first `:` at bracket-depth 0). Nearest-else rule: after a head’s first `:`, any `|`/`|:` at the same bracket depth binds to the innermost open guard; wrap inner guards to bind outward. Guard heads ending with dict literals should be parenthesized. Do not mix punctuation and keyword guards in the same group.
+- **Punctuation guards** (desugar 1:1 to if/elif/else; comparison arms add one hygienic temporary). Syntax: head `Expr: Body`, or-branches `| Expr: Body`, else `|: Body`. One-line form chains with `|`/`|:`; multi-line uses indentation. Planned, not implemented: `||`/`||:` accepted in one-line guards and normalized to `|`/`|:` (only after first `:` at bracket-depth 0). The reference parser lexes `||` as logical `or`, so `a: x() || b: y()` currently parses as a nested guard; write `|`/`|:`, including for comparison arms. Nearest-else rule: after a head’s first `:`, any `|`/`|:` at the same bracket depth binds to the innermost open guard; wrap inner guards to bind outward. Guard heads ending with dict literals should be parenthesized. Do not mix punctuation and keyword guards in the same group.
 - **Examples**:
   ```shakar
   ready():
@@ -855,6 +855,17 @@ u := makeUser() and .isValid()
   ready(): start() | retries < 3: retry() |: log("not ready")
   user and .active: process(user) |: log("inactive")
   ??(conn.open): use(conn) |: log("connection closed")
+  ```
+- **Comparison arms**: when the head is a single comparison (`lhs op rhs`, no CCC, not inside `and`/`or`), a later arm may start with a comparison operator: `| op rhs: Body` compares the head's `lhs`, evaluated once. Right operands are evaluated only when their arm is reached and parse at comparison-operand level. Any `cmp_op` may lead (`not in`, `!in`, `!is` need the second token; `| not x:` stays ordinary). Ordinary `| cond:` arms may sit between comparison arms. `.` in bodies is unchanged; an arm's rhs sees the same `.` as the head's rhs (the anchor after the head's `lhs`); unlike CCC legs, the head's rhs and earlier arms never retarget it. A comparison arm after an ineligible head is a parse error, except `| > x` inside a `call` block, which stays an emit condition; after an eligible head, write `| (> x):` for an emit condition. Keyword `elif` does not take comparison arms. Write `| < -1`, not `| <-1` (receive).
+  ```shakar
+  fn clamp(x, lo, hi):
+    x < lo: return lo
+    | > hi: return hi
+    x
+
+  for readings:
+    .temp > 90: alarm(.)
+    | < 0: frost(.)
   ```
 - `wait` is an expression (receive) and `wait[any]:` is a block expression, not a guard.
 - **Postfix conditionals**: `stmt if cond`, `stmt unless cond`. If the statement is a walrus, runtime sets the binding to `nil` before the guard so a failing condition leaves it at `nil` without running `expr`.

@@ -482,6 +482,18 @@ def _line_col_from_offset(source: str, offset: int) -> tuple[int, int]:
     return line, col
 
 
+def ensure_error_span(exc: ShakarRuntimeError, node: Node, frame: Frame) -> None:
+    """Give exc the node's source span unless a more specific one is already set."""
+    if exc.context.span is not None:
+        return
+
+    line, col, end_line, end_col = _resolve_error_span(node, frame)
+    if line is not None and col is not None:
+        exc.context.span = SourceSpanInfo(
+            line=line, column=col, end_line=end_line, end_column=end_col
+        )
+
+
 def _resolve_error_span(
     node: Node, frame: Frame
 ) -> tuple[Optional[int], Optional[int], Optional[int], Optional[int]]:
