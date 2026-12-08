@@ -1089,7 +1089,13 @@ def _eval_env_interp(n: Tree, frame: Frame) -> ShkValue:
 
 
 def _eval_body(n: Tree, frame: Frame) -> ShkValue:
-    return eval_body_node(n, frame, eval_node)
+    # A single-statement function body can bypass eval_program's loop boundary.
+    try:
+        return eval_body_node(n, frame, eval_node)
+    except ShakarBreakSignal:
+        raise ShakarRuntimeError("break outside of a loop") from None
+    except ShakarContinueSignal:
+        raise ShakarRuntimeError("continue outside of a loop") from None
 
 
 def _eval_onelineguard(n: Tree, frame: Frame) -> ShkValue:

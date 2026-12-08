@@ -290,11 +290,13 @@ def eval_guard(children: List[Node], frame: Frame, eval_fn: EvalFn) -> ShkValue:
 
         if _is_truthy(cond_val):
             with temporary_subject(frame, outer_dot):
-                return eval_body_node(body_node, frame, eval_fn)
+                return eval_body_node(
+                    body_node, frame, eval_fn, allow_loop_control=True
+                )
 
     if else_body:
         with temporary_subject(frame, outer_dot):
-            return eval_body_node(else_body, frame, eval_fn)
+            return eval_body_node(else_body, frame, eval_fn, allow_loop_control=True)
 
     frame.dot = outer_dot
 

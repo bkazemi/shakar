@@ -4,6 +4,8 @@ from textwrap import dedent
 
 import pytest
 
+from shakar_ref.runner import run
+from shakar_ref.runtime import ShakarRuntimeError
 from tests.support.harness import (
     ShakarTypeError,
     run_runtime_case,
@@ -382,3 +384,32 @@ SCENARIOS = [
 @pytest.mark.parametrize("source, expectation, expected_exc", SCENARIOS)
 def test_loops(source: str, expectation, expected_exc) -> None:
     run_runtime_case(source, expectation, expected_exc)
+
+
+def test_loop_control_in_guard_branches() -> None:
+    run(
+        dedent(
+            """\
+        seen := []
+        for [1, 2, 3, 4, 5]:
+          . == 2: { seen.append(20); continue }
+          | . < 4: seen.append(.)
+          |:
+            seen.append(40)
+            break
+          seen.append(0)
+        assert seen == [1, 0, 20, 3, 0, 40]
+    """
+        )
+    )
+
+
+@pytest.mark.parametrize("action", ["break", "continue"])
+@pytest.mark.parametrize("in_callee", [False, True])
+def test_guard_requires_loop_in_same_function(action: str, in_callee: bool) -> None:
+    source = f"true: {{ 0; {action} }}"
+    if in_callee:
+        source = f"fn f(): {source}\nfor [1]: f()"
+
+    with pytest.raises(ShakarRuntimeError, match=f"{action} outside of a loop"):
+        run(source)
