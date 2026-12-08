@@ -856,12 +856,17 @@ u := makeUser() and .isValid()
   user and .active: process(user) |: log("inactive")
   ??(conn.open): use(conn) |: log("connection closed")
   ```
-- **Comparison arms**: when the head is a single comparison (`lhs op rhs`, no CCC, not inside `and`/`or`), a later arm may start with a comparison operator: `| op rhs: Body` compares the head's `lhs`, evaluated once. Right operands are evaluated only when their arm is reached and parse at comparison-operand level. Any `cmp_op` may lead (`not in`, `!in`, `!is` need the second token; `| not x:` stays ordinary). Ordinary `| cond:` arms may sit between comparison arms. `.` in bodies is unchanged; an arm's rhs sees the same `.` as the head's rhs (the anchor after the head's `lhs`); unlike CCC legs, the head's rhs and earlier arms never retarget it. A comparison arm after an ineligible head is a parse error, except `| > x` inside a `call` block, which stays an emit condition; after an eligible head, write `| (> x):` for an emit condition. Keyword `elif` does not take comparison arms. Write `| < -1`, not `| <-1` (receive).
+- **Comparison arms**: when the head is a single comparison (`lhs op rhs`, no CCC, not inside `and`/`or`), a later arm may start with a comparison operator: `| op rhs: Body` compares the head's `lhs`, evaluated once. The arm is an ordinary condition whose first comparison omits its left side, so CCC legs and `and`/`or` tails work with normal precedence: `| >= 0, < 10:`, `| >= 500 and retries < 3:`, `| > a or b:` (= `(lhs > a) or b`). An arm's operands are evaluated only when the arm is reached. Any `cmp_op` may lead (`not in`, `!in`, `!is` need the second token; `| not x:` stays ordinary). Ordinary `| cond:` arms may sit between comparison arms. `.` in bodies is unchanged; an arm's rhs sees the same `.` as the head's rhs (the anchor after the head's `lhs`); unlike CCC legs, the head's rhs and earlier arms never retarget it. A comparison arm after an ineligible head is a parse error, except `| > x` inside a `call` block, which stays an emit condition; after an eligible head, write `| (> x):` for an emit condition. Keyword `elif` does not take comparison arms. Write `| < -1`, not `| <-1` (receive).
   ```shakar
   fn clamp(x, lo, hi):
     x < lo: return lo
     | > hi: return hi
     x
+
+  temp < 0: freeze()
+  | >= 0, < 10: cold()
+  | >= 10, < 25 and not windy: mild()
+  |: hot()
 
   for readings:
     .temp > 90: alarm(.)

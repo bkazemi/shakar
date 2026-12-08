@@ -186,6 +186,9 @@ class Parser:
             ParseContext.NORMAL
         )  # Track parsing context for comma disambiguation
         self.call_depth = 0  # Track lexical call-block nesting for emit '>'
+        # Token index of a guard comparison arm's leading operator; the first
+        # comparison parsed there gets an implicit lhs (the head's saved value)
+        self._guard_arm_start = -1
         # -1 means "not inside a pattern default"; >= 0 records the paren_depth
         # at which the default expression began so that ~ / ~~ are suppressed at
         # that depth but allowed inside user-written parentheses.
@@ -3066,21 +3069,23 @@ class Parser:
 
         entered_cond = self._mark_expr_continuations()
         if is_cmp_arm:
-            # `| op rhs`: rhs at comparison-operand level, like a CCC leg
-            op_tree = Tree("cmpop", self.parse_compare_op())
-            # Trailing operator: rhs may be on the next indented line
-            self._try_operand_continuation()
-            rhs = self.parse_add_expr()
-            self.expect(TT.COLON)
-            body = self._parse_body_for_header_expr(entered_cond)
+            # `| op rhs ...`: an ordinary condition whose leading comparison
+            # omits its lhs, so CCC legs and `and`/`or` tails parse as usual
+            saved_start = self._guard_arm_start
+            self._guard_arm_start = self.pos
+            try:
+                cond = self.parse_expr()
+            finally:
+                self._guard_arm_start = saved_start
+            label = "guardcmparm"
+        else:
+            cond = self.parse_expr()
+            label = "guardbranch"
 
-            return Tree("guardcmparm", [op_tree, rhs, body])
-
-        cond = self.parse_expr()
         self.expect(TT.COLON)
         body = self._parse_body_for_header_expr(entered_cond)
 
-        return Tree("guardbranch", [cond, body])
+        return Tree(label, [cond, body])
 
     def parse_body(self, *, expr_context: bool = False) -> Tree:
         """Parse body after colon — implements "colon chooses" rule.
@@ -3780,7 +3785,11 @@ class Parser:
         x == 5, and < 10, or > 100
         """
         entered = self._mark_expr_continuations()
-        left = self.parse_add_expr()
+        if self.pos == self._guard_arm_start:
+            # Guard comparison arm: lhs is the head's saved left operand
+            left: Node = Tree("guardsubject", [])
+        else:
+            left = self.parse_add_expr()
 
         # Check for comparison operator (same line or continuation)
         if not self.is_compare_op():
@@ -3811,7 +3820,12 @@ class Parser:
                 elif self.check(TT.AND):
                     and_token = self.advance()
 
-                # Parse next leg
+                # Parse next leg. The comparator carries forward only when the
+                # joiner is absent or `and`; after `, or` it is required.
+                if or_token and not self.is_compare_op():
+                    raise ParseError(
+                        "Expected comparison operator after ', or'", self.current
+                    )
                 leg_op_tokens = (
                     self.parse_compare_op() if self.is_compare_op() else None
                 )

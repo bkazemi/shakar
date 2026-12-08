@@ -106,6 +106,7 @@ def retargets_anchor(node: Node) -> bool:
             "noanchor_expr",
             "literal",
             "bind",
+            "guardsubject",
         }
     return True
 

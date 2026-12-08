@@ -513,11 +513,18 @@ oneline_guard = guard_branch_inline , { "|" , guard_or_inline } , [ "|:" , inlin
 guard_branch_inline = expression , ":" , inline_body ;
 guard_or_inline = guard_or_cond , ":" , inline_body ;
 
-(* Comparison arm: `| cmp_op rhs` compares the head's saved left operand. *)
+(* Comparison arm: a condition whose first comparison omits its lhs; that   *)
+(* lhs is the head's saved left operand. The arm starts with ccc_trailer    *)
+(* (cmp_op, operand, optional CCC legs), then climbs the usual tiers:       *)
+(* `| >= 0, < 10:`, `| >= 500 and retries < 3:`, `| > a or b:`.             *)
 (* Valid only when the owning guard's head is a single comparison (no CCC). *)
 (* Inside a call block, `| > x` after an ineligible head stays an emit condition. *)
 guard_or_cond = guard_cmp_arm | expression ;
-guard_cmp_arm = cmp_op , add_expression ;
+guard_cmp_arm = guard_arm_or , [ "?" , expression , ":" , ternary_expression ] ;
+guard_arm_or = guard_arm_and , { "or" , and_expression } ;
+guard_arm_and = guard_arm_send , { "and" , bind_expression } ;
+guard_arm_send = guard_arm_nullish , { SEND , walrus_expression } ;
+guard_arm_nullish = ccc_trailer , { NULLISH , compare_expression } ;
 
 
 (* Postfix conditionals *)

@@ -4,6 +4,7 @@ from textwrap import dedent
 
 import pytest
 
+from shakar_ref.parser_rd import ParseError
 from tests.support.harness import (
     ShakarArityError,
     ShakarRuntimeError,
@@ -483,6 +484,30 @@ SCENARIOS = [
         ("array", [1.0, 10.0]),
         None,
         id="ccc-comprehension-or",
+    ),
+    pytest.param(
+        "x := 5; x == 5, or == 9, and == 10",
+        ("bool", True),
+        None,
+        id="ccc-and-binds-tighter-than-or",
+    ),
+    pytest.param(
+        "x := 5; x == 1, or == 2, and == 5",
+        ("bool", False),
+        None,
+        id="ccc-and-group-after-or",
+    ),
+    pytest.param(
+        "x := 5; x > 0, < 10, or == 100",
+        ("bool", True),
+        None,
+        id="ccc-and-group-before-or",
+    ),
+    pytest.param(
+        "x := 5; x == 0, or 5",
+        None,
+        ParseError,
+        id="ccc-or-requires-comparator",
     ),
     pytest.param(
         dedent(

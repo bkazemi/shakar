@@ -321,34 +321,22 @@ def _eval_operand(node: Node, frame: Frame, eval_fn: EvalFn) -> ShkValue:
     return val
 
 
-def compare_leg(
-    op_node: Node, subject: ShkValue, rhs_node: Node, frame: Frame, eval_fn: EvalFn
-) -> ShkValue:
-    """Compare an already-evaluated subject against rhs."""
-    op = as_op(op_node)
-    rhs = _eval_operand(rhs_node, frame, eval_fn)
-    try:
-        result = _compare_values(op, subject, rhs)
-    except ShakarRuntimeError as exc:
-        # Called outside eval_node, so point the error at this operator
-        ensure_error_span(exc, op_node, frame)
-        raise
-    # ~~ yields captures outside CCC; legs test it for truthiness
-    if op == "~~":
-        result = _booleanize_compare_result(result)
-
-    return result
-
-
 def eval_compare_head(
     children: List[Node], frame: Frame, eval_fn: EvalFn
 ) -> tuple[ShkValue, DotValue, ShkValue]:
-    """Evaluate `lhs op rhs`, returning (lhs value, anchor after lhs, result)."""
+    """Evaluate a guard head `lhs op rhs`: (lhs value, anchor after lhs, result)."""
     lhs_node, op_node, rhs_node = children
     subject = _eval_operand(lhs_node, frame, eval_fn)
     # Guard arms see the anchor the lhs established, not the rhs's
     anchor = frame.dot
-    result = compare_leg(op_node, subject, rhs_node, frame, eval_fn)
+    rhs = _eval_operand(rhs_node, frame, eval_fn)
+
+    try:
+        result = _compare_values(as_op(op_node), subject, rhs)
+    except ShakarRuntimeError as exc:
+        # Called outside eval_node, so point the error at this operator
+        ensure_error_span(exc, op_node, frame)
+        raise
 
     return subject, anchor, result
 
@@ -375,7 +363,19 @@ def eval_compare(children: List[Tree], frame: Frame, eval_fn: EvalFn) -> ShkValu
     idx = 1
     joiner = "and"
     last_comp: Optional[str] = None
-    agg: Optional[ShkValue] = None
+    # `and` binds tighter than `or`: legs fold into the current and-group,
+    # and finished groups fold with `or`
+    or_acc: Optional[ShkValue] = None
+    and_acc: Optional[ShkValue] = None
+    group_node: Node = first_node
+
+    def _combine_at(join: str, lhs: ShkValue, rhs: ShkValue, node: Node) -> ShkValue:
+        # Point combine errors (e.g. fan arity) at the leg that introduced them
+        try:
+            return _combine_compare_results(join, lhs, rhs)
+        except ShakarRuntimeError as exc:
+            ensure_error_span(exc, node, frame)
+            raise
 
     while idx < len(children):
         node = children[idx]
@@ -390,6 +390,9 @@ def eval_compare(children: List[Tree], frame: Frame, eval_fn: EvalFn) -> ShkValu
             idx += 1
             continue
 
+        # Where a failing leg points: its operator, or its operand when the
+        # comparator is carried forward
+        leg_node = node
         label = tree_label(node)
         if label == "cmpop":
             comp = as_op(node)
@@ -406,12 +409,32 @@ def eval_compare(children: List[Tree], frame: Frame, eval_fn: EvalFn) -> ShkValu
             rhs = _eval_operand(node, frame, eval_fn)
             idx += 1
 
-        leg_val = _compare_values(comp, subject, rhs)
+        try:
+            leg_val = _compare_values(comp, subject, rhs)
+        except ShakarRuntimeError as exc:
+            ensure_error_span(exc, leg_node, frame)
+            raise
         if comp == "~~":
             leg_val = _booleanize_compare_result(leg_val)
-        agg = leg_val if agg is None else _combine_compare_results(joiner, agg, leg_val)
 
-    return agg if agg is not None else ShkBool(True)
+        if and_acc is None:
+            and_acc, group_node = leg_val, leg_node
+        elif joiner == "and":
+            and_acc = _combine_at("and", and_acc, leg_val, leg_node)
+        else:
+            # `or` closes the current and-group and starts a new one
+            if or_acc is None:
+                or_acc = and_acc
+            else:
+                or_acc = _combine_at("or", or_acc, and_acc, group_node)
+            and_acc, group_node = leg_val, leg_node
+
+    if and_acc is None:
+        return ShkBool(True)
+    if or_acc is None:
+        return and_acc
+
+    return _combine_at("or", or_acc, and_acc, group_node)
 
 
 def eval_logical(

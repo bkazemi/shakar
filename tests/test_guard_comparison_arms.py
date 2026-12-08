@@ -462,6 +462,143 @@ SCENARIOS = [
         None,
         id="unreached-arm-may-name-undefined-variable",
     ),
+    pytest.param(
+        dedent(
+            """\
+            out := ""
+            for [-5, 3, 15, 40]:
+              . < 0: out += "F"
+              | >= 0, < 10: out += "C"
+              | >= 10, < 25: out += "M"
+              |: out += "H"
+            out
+        """
+        ),
+        ("string", "FCMH"),
+        None,
+        id="arm-ccc-range",
+    ),
+    pytest.param(
+        dedent(
+            """\
+            out := ""
+            for [-1, 50, 200]:
+              . == 0: out += "z"
+              | < 0, or > 100: out += "x"
+              |: out += "i"
+            out
+        """
+        ),
+        ("string", "xix"),
+        None,
+        id="arm-ccc-or-leg",
+    ),
+    pytest.param(
+        dedent(
+            """\
+            attempts := 1
+            out := ""
+            for [200, 503, 503]:
+              . == 200: out += "ok"
+              | >= 500 and attempts < 2:
+                attempts += 1
+                out += "retry"
+              | >= 500: out += "fail"
+            out
+        """
+        ),
+        ("string", "okretryfail"),
+        None,
+        id="arm-and-tail",
+    ),
+    pytest.param(
+        dedent(
+            """\
+            x := 3
+            x < 0: "neg" | > 5 or x == 3: "big-or-three" |: "other"
+        """
+        ),
+        ("string", "big-or-three"),
+        None,
+        id="arm-or-tail-precedence",
+    ),
+    pytest.param(
+        dedent(
+            """\
+            fn boom(): throw "and-tail ran"
+            x := 1
+            x < 0: "neg" | > 5 and boom(): "big" |: "small"
+        """
+        ),
+        ("string", "small"),
+        None,
+        id="arm-and-tail-short-circuits",
+    ),
+    pytest.param(
+        dedent(
+            """\
+            calls := 0
+            fn reading():
+              calls += 1
+              7
+            out := ""
+            reading() < 0: out = "neg"
+            | > 100: out = "huge"
+            | >= 0, < 10 and calls == 1: out = "digit"
+            out + str(calls)
+        """
+        ),
+        ("string", "digit1"),
+        None,
+        id="arm-ccc-and-tail-lhs-once",
+    ),
+    pytest.param(
+        dedent(
+            """\
+            fn sign(v):
+              v < 0: "n" | > 0: "p" |: "z"
+            x := 5
+            x < 0: "neg" | > 0 and sign(0) == "z": "pos" |: "bad"
+        """
+        ),
+        ("string", "pos"),
+        None,
+        id="arm-tail-calls-guard-with-arms",
+    ),
+    pytest.param(
+        dedent(
+            """\
+            cmd := "zap"
+            ready := true
+            cmd == "q": "quit" | not in ["a"] and ready: "unknown" |: "run"
+        """
+        ),
+        ("string", "unknown"),
+        None,
+        id="arm-compound-op-and-tail",
+    ),
+    pytest.param(
+        dedent(
+            """\
+            x := 5
+            x < 0: "head" | == 5, or == 9, and == 10: "arm" |: "else"
+        """
+        ),
+        ("string", "arm"),
+        None,
+        id="arm-ccc-and-binds-tighter-than-or",
+    ),
+    pytest.param(
+        dedent(
+            """\
+            x := 5
+            x < 0: "head" | == 0, or 5: "arm"
+        """
+        ),
+        None,
+        ParseError,
+        id="arm-ccc-or-requires-comparator",
+    ),
 ]
 
 
@@ -475,6 +612,13 @@ def test_guard_comparison_arms(source: str, expectation, expected_exc) -> None:
     [
         pytest.param('| > "bad": 3', 3, 3, id="comparison-error-at-arm-operator"),
         pytest.param("| > missing: 3", 3, 5, id="operand-error-keeps-own-span"),
+        pytest.param('| > 0, < "bad": 3', 3, 8, id="ccc-leg-error-at-its-operator"),
+        pytest.param(
+            "| > fan {1, 2}, < fan {1, 2, 3}: 3",
+            3,
+            17,
+            id="ccc-combine-error-at-introducing-leg",
+        ),
     ],
 )
 def test_comparison_arm_error_location(arm: str, line: int, col: int) -> None:

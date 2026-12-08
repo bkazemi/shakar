@@ -1281,6 +1281,8 @@ class FrameExecState:
     dot: DotValue = None
     emit_target: Optional[ShkValue] = None
     pending_anchor_override: Optional[ShkValue] = None
+    # Saved head lhs read by a guard comparison arm's implicit operand
+    guard_subject: Optional[ShkValue] = None
     source: Optional[str] = None
     source_path: Optional[str] = None
 
@@ -1409,6 +1411,14 @@ class Frame:
     @emit_target.setter
     def emit_target(self, value: Optional[ShkValue]) -> None:
         self._exec.emit_target = value
+
+    @property
+    def guard_subject(self) -> Optional[ShkValue]:
+        return self._exec.guard_subject
+
+    @guard_subject.setter
+    def guard_subject(self, value: Optional[ShkValue]) -> None:
+        self._exec.guard_subject = value
 
     @property
     def pending_anchor_override(self) -> Optional[ShkValue]:

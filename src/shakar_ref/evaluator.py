@@ -1092,6 +1092,13 @@ def _eval_onelineguard(n: Tree, frame: Frame) -> ShkValue:
     return eval_guard(n.children, frame, eval_node)
 
 
+def _eval_guardsubject(n: Tree, frame: Frame) -> ShkValue:
+    # Implicit lhs of a guard comparison arm; eval_guard sets it per arm
+    if frame.guard_subject is None:
+        raise ShakarRuntimeError("Comparison arm evaluated outside its guard")
+    return frame.guard_subject
+
+
 def _eval_emitexpr(n: Tree, frame: Frame) -> ShkValue:
     return eval_emit_expr(n, frame, eval_node)
 
@@ -1342,6 +1349,7 @@ _NODE_DISPATCH: dict[str, Callable[[Tree, Frame], ShkValue]] = {
     "noanchor_expr": _eval_group,
     "body": _eval_body,
     "onelineguard": _eval_onelineguard,
+    "guardsubject": _eval_guardsubject,
     "emitexpr": _eval_emitexpr,
     "import_expr": _eval_import_expr,
     # Fanout/rebind
